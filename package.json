@@ -1,7 +1,7 @@
 {
-  "name": "swiftwallet-stk-bot",
-  "version": "1.0.0",
-  "description": "Rate-limited SwiftWallet v3 STK Push dispatcher (29 req/min)",
+  "name": "swiftwallet-wallet-topup-bot",
+  "version": "1.1.0",
+  "description": "Rate-limited SwiftWallet v3 Wallet Top-Up dispatcher (29 req/min)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
