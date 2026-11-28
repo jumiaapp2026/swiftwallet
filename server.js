@@ -30,7 +30,6 @@ function logToRender(level, message, meta = {}) {
     ...meta
   };
 
-  // Single-line structured output for Render Logs
   const line = `[${entry.timestamp}] [${level}] ${message} ${Object.keys(meta).length ? JSON.stringify(meta) : ''}`;
   if (level === 'ERROR') {
     console.error(line);
@@ -52,20 +51,24 @@ async function sendSingleWalletTopup(job) {
   if (!SWIFTWALLET_API_KEY) {
     logToRender('ERROR', 'Missing SWIFTWALLET_API_KEY environment variable on Render', {
       phone: job.phone_number,
-      amount: job.amount
+      amount: job.amount,
+      wallet_type: job.wallet_type
     });
     return;
   }
 
   const payload = {
-    action: 'topup',
+    action: job.wallet_type === 'payments' ? 'deposit' : 'topup',
+    wallet_type: job.wallet_type,
     amount: job.amount,
     phone_number: job.phone_number
   };
 
-  logToRender('INFO', 'Dispatching Wallet Top-Up', {
+  logToRender('INFO', 'Dispatching Payments Wallet Top-Up', {
     phone: job.phone_number,
     amount: job.amount,
+    wallet_type: payload.wallet_type,
+    action: payload.action,
     remaining_in_queue: queue.length
   });
 
@@ -89,10 +92,11 @@ async function sendSingleWalletTopup(job) {
     }
 
     if (!response.ok || data.success === false) {
-      logToRender('ERROR', 'SwiftWallet Top-Up Rejected', {
+      logToRender('ERROR', 'SwiftWallet Wallet Top-Up Rejected', {
         http_status: response.status,
         phone: job.phone_number,
         amount: job.amount,
+        wallet_type: payload.wallet_type,
         api_error: data
       });
       return;
@@ -102,12 +106,14 @@ async function sendSingleWalletTopup(job) {
       http_status: response.status,
       phone: job.phone_number,
       amount: job.amount,
+      wallet_type: payload.wallet_type,
       response: data
     });
   } catch (err) {
     logToRender('ERROR', 'Network / Fetch Exception calling /v3/wallet', {
       phone: job.phone_number,
       amount: job.amount,
+      wallet_type: payload.wallet_type,
       error_name: err.name,
       error_message: err.message,
       cause: err.cause ? String(err.cause) : undefined
@@ -140,7 +146,7 @@ async function processQueue() {
 app.get('/health', (req, res) => {
   res.status(200).json({
     ok: true,
-    mode: 'wallet_topup',
+    mode: 'payments_wallet_topup',
     rate_limit: `${REQUESTS_PER_MINUTE} req/min (${INTERVAL_MS}ms interval)`,
     queued: queue.length,
     api_key_configured: Boolean(SWIFTWALLET_API_KEY)
@@ -149,7 +155,8 @@ app.get('/health', (req, res) => {
 
 // Enqueue one or multiple 254 numbers for wallet top-up
 app.post('/api/enqueue', (req, res) => {
-  const { numbers, amount } = req.body;
+  const { numbers, amount, wallet_type } = req.body;
+  const targetWallet = wallet_type === 'service' ? 'service' : 'payments';
 
   const parsedAmount = Number(amount);
   if (!Number.isInteger(parsedAmount) || parsedAmount < 1 || parsedAmount > 250000) {
@@ -181,7 +188,8 @@ app.post('/api/enqueue', (req, res) => {
 
     const job = {
       phone_number: validPhone,
-      amount: parsedAmount
+      amount: parsedAmount,
+      wallet_type: targetWallet
     };
 
     queue.push(job);
@@ -194,6 +202,7 @@ app.post('/api/enqueue', (req, res) => {
 
   res.json({
     success: true,
+    wallet_type: targetWallet,
     queued_count: accepted.length,
     rejected_count: rejected.length,
     rejected_numbers: rejected,
@@ -269,7 +278,7 @@ app.get('/api/status', (req, res) => {
 });
 
 app.listen(PORT, () => {
-  logToRender('INFO', `SwiftWallet Top-Up Bot running on port ${PORT}`, {
+  logToRender('INFO', `SwiftWallet Payments Wallet Bot running on port ${PORT}`, {
     rate_limit: `${REQUESTS_PER_MINUTE} req/min`,
     interval_ms: INTERVAL_MS,
     api_key_configured: Boolean(SWIFTWALLET_API_KEY)
