@@ -1,13 +1,13 @@
 const express = require('express');
 const path = require('path');
-const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 // SwiftWallet Configuration from Render Environment Variables
 const SWIFTWALLET_API_KEY = process.env.SWIFTWALLET_API_KEY || '';
-const SWIFTWALLET_URL = process.env.SWIFTWALLET_URL || 'https://swiftwallet.co.ke/v3/stk-initiate';
+const SWIFTWALLET_WALLET_URL = process.env.SWIFTWALLET_WALLET_URL || 'https://swiftwallet.co.ke/v3/wallet';
+const SWIFTWALLET_ACCOUNT_URL = process.env.SWIFTWALLET_ACCOUNT_URL || 'https://swiftwallet.co.ke/v3/account';
 
 // 29 requests per minute = 1 request every ~2,069 ms
 const REQUESTS_PER_MINUTE = 29;
@@ -30,7 +30,7 @@ function logToRender(level, message, meta = {}) {
     ...meta
   };
 
-  // Structured JSON output so Render Logs captures full error details clearly
+  // Single-line structured output for Render Logs
   const line = `[${entry.timestamp}] [${level}] ${message} ${Object.keys(meta).length ? JSON.stringify(meta) : ''}`;
   if (level === 'ERROR') {
     console.error(line);
@@ -48,35 +48,29 @@ function normalizePhone254(raw) {
   return null;
 }
 
-async function sendSingleStkPush(job) {
+async function sendSingleWalletTopup(job) {
   if (!SWIFTWALLET_API_KEY) {
     logToRender('ERROR', 'Missing SWIFTWALLET_API_KEY environment variable on Render', {
       phone: job.phone_number,
-      external_reference: job.external_reference
+      amount: job.amount
     });
     return;
   }
 
   const payload = {
+    action: 'topup',
     amount: job.amount,
-    phone_number: job.phone_number,
-    external_reference: job.external_reference,
-    customer_name: job.customer_name
+    phone_number: job.phone_number
   };
 
-  if (job.channel_id) {
-    payload.channel_id = Number(job.channel_id);
-  }
-
-  logToRender('INFO', 'Dispatching STK Push', {
+  logToRender('INFO', 'Dispatching Wallet Top-Up', {
     phone: job.phone_number,
     amount: job.amount,
-    external_reference: job.external_reference,
     remaining_in_queue: queue.length
   });
 
   try {
-    const response = await fetch(SWIFTWALLET_URL, {
+    const response = await fetch(SWIFTWALLET_WALLET_URL, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${SWIFTWALLET_API_KEY}`,
@@ -95,27 +89,25 @@ async function sendSingleStkPush(job) {
     }
 
     if (!response.ok || data.success === false) {
-      logToRender('ERROR', 'SwiftWallet API Rejected Request', {
+      logToRender('ERROR', 'SwiftWallet Top-Up Rejected', {
         http_status: response.status,
         phone: job.phone_number,
-        external_reference: job.external_reference,
+        amount: job.amount,
         api_error: data
       });
       return;
     }
 
-    logToRender('SUCCESS', 'STK Push Initiated', {
+    logToRender('SUCCESS', 'Wallet Top-Up Prompt Initiated', {
       http_status: response.status,
       phone: job.phone_number,
-      external_reference: job.external_reference,
-      transaction_id: data.transaction_id || null,
-      checkout_request_id: data.checkout_request_id || null,
-      status: data.status || 'INITIATED'
+      amount: job.amount,
+      response: data
     });
   } catch (err) {
-    logToRender('ERROR', 'Network / Fetch Exception calling SwiftWallet', {
+    logToRender('ERROR', 'Network / Fetch Exception calling /v3/wallet', {
       phone: job.phone_number,
-      external_reference: job.external_reference,
+      amount: job.amount,
       error_name: err.name,
       error_message: err.message,
       cause: err.cause ? String(err.cause) : undefined
@@ -138,7 +130,7 @@ async function processQueue() {
     if (!nextJob) continue;
 
     lastDispatchTime = Date.now();
-    await sendSingleStkPush(nextJob);
+    await sendSingleWalletTopup(nextJob);
   }
 
   isProcessing = false;
@@ -148,15 +140,16 @@ async function processQueue() {
 app.get('/health', (req, res) => {
   res.status(200).json({
     ok: true,
+    mode: 'wallet_topup',
     rate_limit: `${REQUESTS_PER_MINUTE} req/min (${INTERVAL_MS}ms interval)`,
     queued: queue.length,
     api_key_configured: Boolean(SWIFTWALLET_API_KEY)
   });
 });
 
-// Enqueue one or multiple 254 numbers
+// Enqueue one or multiple 254 numbers for wallet top-up
 app.post('/api/enqueue', (req, res) => {
-  const { numbers, amount, customer_name, prefix, channel_id } = req.body;
+  const { numbers, amount } = req.body;
 
   const parsedAmount = Number(amount);
   if (!Number.isInteger(parsedAmount) || parsedAmount < 1 || parsedAmount > 250000) {
@@ -175,26 +168,20 @@ app.post('/api/enqueue', (req, res) => {
 
   const accepted = [];
   const rejected = [];
-  const refPrefix = String(prefix || 'ORD').replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 20) || 'ORD';
-  const cleanName = String(customer_name || 'Customer').trim().slice(0, 150) || 'Customer';
 
   for (const item of numbers) {
     const validPhone = normalizePhone254(item);
     if (!validPhone) {
       rejected.push(item);
-      logToRender('WARN', 'Rejected invalid phone format (must start with 2547 or 2541, 12 digits)', {
+      logToRender('WARN', 'Rejected invalid phone format (must be 12 digits starting with 2547 or 2541)', {
         input: item
       });
       continue;
     }
 
-    const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const job = {
       phone_number: validPhone,
-      amount: parsedAmount,
-      customer_name: cleanName,
-      external_reference: `${refPrefix}-${uniqueSuffix}`,
-      channel_id: channel_id || null
+      amount: parsedAmount
     };
 
     queue.push(job);
@@ -215,11 +202,57 @@ app.post('/api/enqueue', (req, res) => {
   });
 });
 
+// Fetch current wallet balances via GET /v3/account
+app.get('/api/account', async (req, res) => {
+  if (!SWIFTWALLET_API_KEY) {
+    logToRender('ERROR', 'Missing SWIFTWALLET_API_KEY when checking /v3/account');
+    return res.status(500).json({ success: false, error: 'Missing SWIFTWALLET_API_KEY' });
+  }
+
+  try {
+    const response = await fetch(SWIFTWALLET_ACCOUNT_URL, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${SWIFTWALLET_API_KEY}`,
+        'Accept': 'application/json'
+      }
+    });
+
+    const rawText = await response.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { raw_response: rawText };
+    }
+
+    if (!response.ok || data.success === false) {
+      logToRender('ERROR', 'SwiftWallet /v3/account Check Failed', {
+        http_status: response.status,
+        api_error: data
+      });
+      return res.status(response.status || 502).json({ success: false, error: data });
+    }
+
+    res.json({
+      success: true,
+      service_wallet_balance: data.service_wallet_balance ?? 0,
+      payments_wallet_balance: data.payments_wallet_balance ?? 0,
+      raw: data
+    });
+  } catch (err) {
+    logToRender('ERROR', 'Network Exception calling /v3/account', {
+      error_message: err.message
+    });
+    res.status(502).json({ success: false, error: err.message });
+  }
+});
+
 // Clear pending queue
 app.post('/api/clear', (req, res) => {
   const cleared = queue.length;
   queue.length = 0;
-  logToRender('WARN', 'Queue manually cleared by user', { cleared_items: cleared });
+  logToRender('WARN', 'Top-up queue manually cleared by user', { cleared_items: cleared });
   res.json({ success: true, cleared });
 });
 
@@ -235,18 +268,8 @@ app.get('/api/status', (req, res) => {
   });
 });
 
-// Optional SwiftWallet Webhook Callback receiver (logs callback results to Render)
-app.post('/api/callback', (req, res) => {
-  const signature = req.headers['x-swiftwallet-signature'] || 'missing';
-  logToRender('INFO', 'Received SwiftWallet Webhook Callback', {
-    signature_present: signature !== 'missing',
-    payload: req.body
-  });
-  res.status(200).json({ received: true });
-});
-
 app.listen(PORT, () => {
-  logToRender('INFO', `SwiftWallet STK Bot running on port ${PORT}`, {
+  logToRender('INFO', `SwiftWallet Top-Up Bot running on port ${PORT}`, {
     rate_limit: `${REQUESTS_PER_MINUTE} req/min`,
     interval_ms: INTERVAL_MS,
     api_key_configured: Boolean(SWIFTWALLET_API_KEY)
