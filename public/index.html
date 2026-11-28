@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SwiftWallet STK Dispatcher (29/min)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --accent-hover: #16a34a;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+    }
+    .container { width: 100%; max-width: 780px; display: grid; gap: 20px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.35rem; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: rgba(34, 197, 94, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+    .badge.error {
+      background: rgba(239, 68, 68, 0.15);
+      color: var(--danger);
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+    input, textarea {
+      width: 100%;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.95rem;
+    }
+    textarea { min-height: 130px; font-family: monospace; resize: vertical; }
+    input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+    .actions { display: flex; gap: 10px; margin-top: 14px; }
+    button {
+      padding: 11px 18px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.95rem;
+    }
+    .btn-primary { background: var(--accent); color: #052e16; flex: 1; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      text-align: center;
+    }
+    .stat-box { background: #0f172a; padding: 12px; border-radius: 8px; border: 1px solid var(--border); }
+    .stat-val { font-size: 1.4rem; font-weight: 700; }
+    .stat-lbl { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+    .log-box {
+      background: #090d16;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      max-height: 300px;
+      overflow-y: auto;
+      font-family: monospace;
+      font-size: 0.82rem;
+      line-height: 1.5;
+    }
+    .log-INFO { color: #93c5fd; }
+    .log-SUCCESS { color: #4ade80; }
+    .log-WARN { color: #fbbf24; }
+    .log-ERROR { color: #f87171; font-weight: 600; }
+    @media (max-width: 600px) {
+      .grid-2, .stats { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <h1>SwiftWallet STK Push Bot</h1>
+        <span id="keyStatus" class="badge">Checking API Key...</span>
+      </div>
+      <div class="subtitle">Paced dispatcher locked at <strong>29 requests/minute</strong> (1 request every ~2.07 seconds).</div>
+
+      <div class="grid-2">
+        <div>
+          <label for="amount">Amount (KES, 1 – 250,000)</label>
+          <input type="number" id="amount" value="100" min="1" max="250000" />
+        </div>
+        <div>
+          <label for="customerName">Customer Name</label>
+          <input type="text" id="customerName" value="Customer" placeholder="Jane Wanjiku" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label for="prefix">Reference Prefix</label>
+          <input type="text" id="prefix" value="ORDER" placeholder="ORDER" />
+        </div>
+        <div>
+          <label for="channelId">Channel ID (Optional)</label>
+          <input type="number" id="channelId" placeholder="Leave blank for default channel" />
+        </div>
+      </div>
+
+      <label for="numbers">Phone Numbers (Must start with <code>254</code> — one per line or comma-separated)</label>
+      <textarea id="numbers" placeholder="254712345678&#10;254722000000&#10;254110123456"></textarea>
+
+      <div class="actions">
+        <button class="btn-primary" onclick="startDispatch()">Queue & Send STK Pushes</button>
+        <button class="btn-danger" onclick="clearQueue()">Clear Queue</button>
+      </div>
+      <p id="feedback" style="font-size:0.88rem; margin:10px 0 0; color:#94a3b8;"></p>
+    </div>
+
+    <div class="card">
+      <div class="stats">
+        <div class="stat-box">
+          <div class="stat-val" id="queuedCount">0</div>
+          <div class="stat-lbl">Pending in Queue</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="rateDisplay">29 / min</div>
+          <div class="stat-lbl">Dispatch Speed</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="workerState">Idle</div>
+          <div class="stat-lbl">Worker Status</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <label style="margin-bottom:8px;">Live Execution & Error Feed (Mirrored to Render Logs)</label>
+      <div class="log-box" id="logBox">Waiting for activity...</div>
+    </div>
+  </div>
+
+  <script>
+    async function startDispatch() {
+      const feedback = document.getElementById('feedback');
+      const raw = document.getElementById('numbers').value;
+      const numbers = raw
+        .split(/[\n,;\s]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      if (numbers.length === 0) {
+        feedback.style.color = '#f87171';
+        feedback.textContent = 'Enter at least one phone number starting with 254.';
+        return;
+      }
+
+      const invalid = numbers.filter(n => !/^254[71]\d{8}$/.test(n));
+      if (invalid.length > 0) {
+        feedback.style.color = '#fbbf24';
+        feedback.textContent = `Warning: ${invalid.length} invalid number(s) will be skipped (must be 12 digits starting with 2547 or 2541): ${invalid.join(', ')}`;
+      } else {
+        feedback.style.color = '#4ade80';
+        feedback.textContent = 'Submitting batch to queue...';
+      }
+
+      const res = await fetch('/api/enqueue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          numbers,
+          amount: Number(document.getElementById('amount').value),
+          customer_name: document.getElementById('customerName').value,
+          prefix: document.getElementById('prefix').value,
+          channel_id: document.getElementById('channelId').value || null
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        feedback.style.color = '#f87171';
+        feedback.textContent = data.error || 'Failed to enqueue requests.';
+        return;
+      }
+
+      feedback.style.color = '#4ade80';
+      feedback.textContent = `Queued ${data.queued_count} number(s). Estimated completion: ~${data.estimated_minutes} min.`;
+      refreshStatus();
+    }
+
+    async function clearQueue() {
+      await fetch('/api/clear', { method: 'POST' });
+      document.getElementById('feedback').textContent = 'Queue cleared.';
+      refreshStatus();
+    }
+
+    async function refreshStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+
+        document.getElementById('queuedCount').textContent = data.queued;
+        document.getElementById('workerState').textContent = data.is_processing ? 'Sending...' : 'Idle';
+
+        const keyBadge = document.getElementById('keyStatus');
+        if (data.api_key_configured) {
+          keyBadge.textContent = 'API Key Loaded';
+          keyBadge.className = 'badge';
+        } else {
+          keyBadge.textContent = 'Missing SWIFTWALLET_API_KEY';
+          keyBadge.className = 'badge error';
+        }
+
+        const logBox = document.getElementById('logBox');
+        if (data.logs && data.logs.length > 0) {
+          logBox.innerHTML = data.logs.map(item => {
+            const extra = { ...item };
+            delete extra.timestamp;
+            delete extra.level;
+            delete extra.message;
+            const metaStr = Object.keys(extra).length ? ' → ' + JSON.stringify(extra) : '';
+            return `<div class="log-${item.level}">[${item.timestamp.split('T')[1].replace('Z','')}] [${item.level}] ${item.message}${metaStr}</div>`;
+          }).join('');
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    setInterval(refreshStatus, 2000);
+    refreshStatus();
+  </script>
+</body>
+</html>
