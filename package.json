@@ -1,0 +1,15 @@
+{
+  "name": "swiftwallet-stk-bot",
+  "version": "1.0.0",
+  "description": "Rate-limited SwiftWallet v3 STK Push dispatcher (29 req/min)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
