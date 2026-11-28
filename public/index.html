@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SwiftWallet STK Dispatcher (29/min)</title>
+  <title>SwiftWallet Top-Up Bot (29/min)</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -14,7 +14,7 @@
       --accent: #22c55e;
       --accent-hover: #16a34a;
       --danger: #ef4444;
-      --warn: #f59e0b;
+      --secondary: #38bdf8;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body {
@@ -49,7 +49,6 @@
       color: var(--danger);
       border-color: rgba(239, 68, 68, 0.35);
     }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
     label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
     input, textarea {
       width: 100%;
@@ -59,30 +58,32 @@
       border-radius: 8px;
       padding: 10px 12px;
       font-size: 0.95rem;
+      margin-bottom: 12px;
     }
     textarea { min-height: 130px; font-family: monospace; resize: vertical; }
     input:focus, textarea:focus { outline: none; border-color: var(--accent); }
-    .actions { display: flex; gap: 10px; margin-top: 14px; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
     button {
-      padding: 11px 18px;
+      padding: 11px 16px;
       border: none;
       border-radius: 8px;
       font-weight: 600;
       cursor: pointer;
-      font-size: 0.95rem;
+      font-size: 0.92rem;
     }
     .btn-primary { background: var(--accent); color: #052e16; flex: 1; }
     .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: rgba(56, 189, 248, 0.15); color: var(--secondary); border: 1px solid rgba(56, 189, 248, 0.4); }
     .btn-danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
     .stats {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 12px;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
       text-align: center;
     }
     .stat-box { background: #0f172a; padding: 12px; border-radius: 8px; border: 1px solid var(--border); }
-    .stat-val { font-size: 1.4rem; font-weight: 700; }
-    .stat-lbl { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+    .stat-val { font-size: 1.2rem; font-weight: 700; }
+    .stat-lbl { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
     .log-box {
       background: #090d16;
       border: 1px solid var(--border);
@@ -98,8 +99,8 @@
     .log-SUCCESS { color: #4ade80; }
     .log-WARN { color: #fbbf24; }
     .log-ERROR { color: #f87171; font-weight: 600; }
-    @media (max-width: 600px) {
-      .grid-2, .stats { grid-template-columns: 1fr; }
+    @media (max-width: 650px) {
+      .stats { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
 </head>
@@ -107,38 +108,20 @@
   <div class="container">
     <div class="card">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-        <h1>SwiftWallet STK Push Bot</h1>
+        <h1>SwiftWallet Top-Up Bot</h1>
         <span id="keyStatus" class="badge">Checking API Key...</span>
       </div>
-      <div class="subtitle">Paced dispatcher locked at <strong>29 requests/minute</strong> (1 request every ~2.07 seconds).</div>
+      <div class="subtitle">Sends <code>POST /v3/wallet</code> (<code>action: "topup"</code>) locked at <strong>29 requests/minute</strong> (~2.07s gap).</div>
 
-      <div class="grid-2">
-        <div>
-          <label for="amount">Amount (KES, 1 – 250,000)</label>
-          <input type="number" id="amount" value="100" min="1" max="250000" />
-        </div>
-        <div>
-          <label for="customerName">Customer Name</label>
-          <input type="text" id="customerName" value="Customer" placeholder="Jane Wanjiku" />
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div>
-          <label for="prefix">Reference Prefix</label>
-          <input type="text" id="prefix" value="ORDER" placeholder="ORDER" />
-        </div>
-        <div>
-          <label for="channelId">Channel ID (Optional)</label>
-          <input type="number" id="channelId" placeholder="Leave blank for default channel" />
-        </div>
-      </div>
+      <label for="amount">Top-Up Amount (KES, 1 – 250,000)</label>
+      <input type="number" id="amount" value="500" min="1" max="250000" />
 
       <label for="numbers">Phone Numbers (Must start with <code>254</code> — one per line or comma-separated)</label>
       <textarea id="numbers" placeholder="254712345678&#10;254722000000&#10;254110123456"></textarea>
 
       <div class="actions">
-        <button class="btn-primary" onclick="startDispatch()">Queue & Send STK Pushes</button>
+        <button class="btn-primary" onclick="startDispatch()">Queue Wallet Top-Ups</button>
+        <button class="btn-secondary" onclick="checkAccount()">Check Balances</button>
         <button class="btn-danger" onclick="clearQueue()">Clear Queue</button>
       </div>
       <p id="feedback" style="font-size:0.88rem; margin:10px 0 0; color:#94a3b8;"></p>
@@ -151,12 +134,16 @@
           <div class="stat-lbl">Pending in Queue</div>
         </div>
         <div class="stat-box">
-          <div class="stat-val" id="rateDisplay">29 / min</div>
-          <div class="stat-lbl">Dispatch Speed</div>
-        </div>
-        <div class="stat-box">
           <div class="stat-val" id="workerState">Idle</div>
           <div class="stat-lbl">Worker Status</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="serviceBal">—</div>
+          <div class="stat-lbl">Service Wallet</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="paymentsBal">—</div>
+          <div class="stat-lbl">Payments Wallet</div>
         </div>
       </div>
     </div>
@@ -182,37 +169,41 @@
         return;
       }
 
-      const invalid = numbers.filter(n => !/^254[71]\d{8}$/.test(n));
-      if (invalid.length > 0) {
-        feedback.style.color = '#fbbf24';
-        feedback.textContent = `Warning: ${invalid.length} invalid number(s) will be skipped (must be 12 digits starting with 2547 or 2541): ${invalid.join(', ')}`;
-      } else {
-        feedback.style.color = '#4ade80';
-        feedback.textContent = 'Submitting batch to queue...';
-      }
-
       const res = await fetch('/api/enqueue', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           numbers,
-          amount: Number(document.getElementById('amount').value),
-          customer_name: document.getElementById('customerName').value,
-          prefix: document.getElementById('prefix').value,
-          channel_id: document.getElementById('channelId').value || null
+          amount: Number(document.getElementById('amount').value)
         })
       });
 
       const data = await res.json();
       if (!res.ok || !data.success) {
         feedback.style.color = '#f87171';
-        feedback.textContent = data.error || 'Failed to enqueue requests.';
+        feedback.textContent = data.error || 'Failed to enqueue top-ups.';
         return;
       }
 
       feedback.style.color = '#4ade80';
-      feedback.textContent = `Queued ${data.queued_count} number(s). Estimated completion: ~${data.estimated_minutes} min.`;
+      feedback.textContent = `Queued ${data.queued_count} top-up(s) (skipped ${data.rejected_count} invalid). Est. time: ~${data.estimated_minutes} min.`;
       refreshStatus();
+    }
+
+    async function checkAccount() {
+      const feedback = document.getElementById('feedback');
+      const res = await fetch('/api/account');
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        feedback.style.color = '#f87171';
+        feedback.textContent = 'Failed to fetch /v3/account balance — check Render Logs for details.';
+        refreshStatus();
+        return;
+      }
+      document.getElementById('serviceBal').textContent = data.service_wallet_balance;
+      document.getElementById('paymentsBal').textContent = data.payments_wallet_balance;
+      feedback.style.color = '#38bdf8';
+      feedback.textContent = 'Wallet balances updated from GET /v3/account.';
     }
 
     async function clearQueue() {
@@ -256,6 +247,7 @@
 
     setInterval(refreshStatus, 2000);
     refreshStatus();
+    checkAccount();
   </script>
 </body>
 </html>
